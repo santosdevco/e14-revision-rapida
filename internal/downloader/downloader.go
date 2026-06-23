@@ -41,9 +41,11 @@ type Stats struct {
 
 // Downloader ejecuta descargas en paralelo con un pool de workers
 type Downloader struct {
-	client   *api.Client
-	manifest *store.Manifest
-	workers  int
+	client     *api.Client
+	manifest   *store.Manifest
+	workers    int
+	DelayMs    int                    // pausa entre PDFs en ms; 0 = default 150ms
+	OnProgress func(done, total int64) // si está definido, se llama cada 200ms en lugar de imprimir en consola
 }
 
 // New crea un Downloader con el número de workers indicado
@@ -67,7 +69,7 @@ func (d *Downloader) Run(ctx context.Context, jobs []Job) (Stats, error) {
 		processed int64 // puestos terminados
 	)
 
-	// goroutine que refresca la línea de progreso cada 200ms
+	// goroutine que refresca el progreso cada 200ms
 	stopProgress := make(chan struct{})
 	go func() {
 		ticker := time.NewTicker(200 * time.Millisecond)
@@ -78,11 +80,15 @@ func (d *Downloader) Run(ctx context.Context, jobs []Job) (Stats, error) {
 				return
 			case <-ticker.C:
 				p := atomic.LoadInt64(&processed)
-				nuevos := atomic.LoadInt64(&stats.Nuevos)
-				errs := atomic.LoadInt64(&stats.Errores)
-				mb := float64(atomic.LoadInt64(&stats.Bytes)) / 1e6
-				fmt.Printf("\r  Puestos: %d/%d · E14s nuevos: %d · %.1f MB descargados · errores: %d   ",
-					p, total, nuevos, mb, errs)
+				if d.OnProgress != nil {
+					d.OnProgress(p, total)
+				} else {
+					nuevos := atomic.LoadInt64(&stats.Nuevos)
+					errs := atomic.LoadInt64(&stats.Errores)
+					mb := float64(atomic.LoadInt64(&stats.Bytes)) / 1e6
+					fmt.Printf("\r  Puestos: %d/%d · E14s nuevos: %d · %.1f MB descargados · errores: %d   ",
+						p, total, nuevos, mb, errs)
+				}
 			}
 		}
 	}()
@@ -103,7 +109,11 @@ func (d *Downloader) Run(ctx context.Context, jobs []Job) (Stats, error) {
 
 	wg.Wait()
 	close(stopProgress)
-	fmt.Println() // salto de línea al terminar el progreso
+	if d.OnProgress != nil {
+		d.OnProgress(atomic.LoadInt64(&processed), total)
+	} else {
+		fmt.Println() // salto de línea al terminar el progreso
+	}
 
 	return stats, ctx.Err()
 }
@@ -191,10 +201,14 @@ func (d *Downloader) processJob(ctx context.Context, job Job, stats *Stats) {
 		}
 
 		// pausa cortés entre PDFs para no saturar el servidor público
+		delay := time.Duration(d.DelayMs) * time.Millisecond
+		if delay <= 0 {
+			delay = 150 * time.Millisecond
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(150 * time.Millisecond):
+		case <-time.After(delay):
 		}
 	}
 }

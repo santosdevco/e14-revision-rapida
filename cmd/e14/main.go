@@ -7,8 +7,8 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		printUsage()
-		os.Exit(0)
+		runApp(nil)
+		return
 	}
 
 	switch os.Args[1] {
@@ -18,6 +18,8 @@ func main() {
 		runViewer(os.Args[2:])
 	case "list":
 		runList(os.Args[2:])
+	case "app":
+		runApp(os.Args[2:])
 	case "help", "--help", "-h":
 		printUsage()
 	default:
